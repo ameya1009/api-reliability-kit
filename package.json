@@ -1,0 +1,14 @@
+{
+  "name": "oracle-api-reliability-demo",
+  "version": "1.0.0",
+  "description": "Production-style API versioning, structured observability, input validation, runbook triage, and automated testing demo (zero external runtime dependencies).",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/api.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

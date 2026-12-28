@@ -1,0 +1,76 @@
+openapi: 3.1.0
+info:
+  title: API Lifecycle, Observability & Runbook Demo
+  version: 1.0.0
+  description: >
+    Reference application demonstrating API versioning, deprecation headers,
+    structured JSON logging with correlation IDs, input validation, health/metrics
+    probes, and incident-triage runbooks.
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service healthy
+          headers:
+            X-Correlation-Id:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  uptimeMs: { type: integer }
+  /metrics:
+    get:
+      summary: Basic runtime request/error metrics
+      responses:
+        "200":
+          description: Metrics snapshot
+  /api/v1/tickets:
+    get:
+      summary: List tickets (Deprecated — includes Deprecation and Sunset headers)
+      deprecated: true
+      responses:
+        "200":
+          description: Array of ticket records
+    post:
+      summary: Create ticket (v1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTicketRequest"
+      responses:
+        "201": { description: Ticket created }
+        "400": { description: Validation or malformed JSON error }
+        "413": { description: Payload exceeds 64 KB limit }
+  /api/v2/tickets:
+    get:
+      summary: List tickets (v2 structured envelope)
+      responses:
+        "200":
+          description: Versioned envelope with data and count
+    post:
+      summary: Create ticket (v2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTicketRequest"
+      responses:
+        "201": { description: Ticket created }
+        "400": { description: Validation or malformed JSON error }
+        "413": { description: Payload exceeds 64 KB limit }
+components:
+  schemas:
+    CreateTicketRequest:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 120 }
+        severity: { type: string, enum: [low, medium, high], default: low }
