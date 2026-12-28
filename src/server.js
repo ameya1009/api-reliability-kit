@@ -4,19 +4,41 @@ import { createCorrelationId, log } from "./logger.js";
 const tickets = new Map();
 let nextTicketId = 1;
 const startedAt = Date.now();
-const metrics = { totalRequests: 0, errorCount: 0, byRoute: {} };
+const metrics = { totalRequests: 0, errorCount: 0, rateLimitedCount: 0, byRoute: {} };
+const rateWindows = new Map();
+const RATE_WINDOW_MS = 60_000;
+
+function checkRateLimit(clientKey) {
+  const limit = Number(process.env.RATE_LIMIT_MAX || 120);
+  const now = Date.now();
+  const entry = rateWindows.get(clientKey);
+  if (!entry || now >= entry.resetAt) {
+    rateWindows.set(clientKey, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  entry.count += 1;
+  if (entry.count > limit) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
 
 function recordMetric(routeKey, statusCode) {
   metrics.totalRequests += 1;
   if (statusCode >= 400) metrics.errorCount += 1;
+  if (statusCode === 429) metrics.rateLimitedCount += 1;
   metrics.byRoute[routeKey] = (metrics.byRoute[routeKey] || 0) + 1;
 }
 
-function sendJson(res, statusCode, payload, correlationId) {
+function sendJson(res, statusCode, payload, correlationId, extraHeaders = {}) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json",
     "X-Correlation-Id": correlationId,
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+    ...extraHeaders,
   });
   res.end(JSON.stringify(payload));
 }
@@ -64,9 +86,42 @@ export function createApp() {
 
     try {
       // Liveness & Readiness Probes
-      if (req.method === "GET" && url.pathname === "/healthz") {
+      if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/healthz")) {
         recordMetric(routeKey, 200);
         return sendJson(res, 200, { status: "ok", uptimeMs: Date.now() - startedAt }, correlationId);
+      }
+
+      if (req.method === "GET" && url.pathname === "/readyz") {
+        recordMetric(routeKey, 200);
+        return sendJson(
+          res,
+          200,
+          {
+            status: "ready",
+            service: "oracle-api-reliability-demo",
+            uptimeMs: Date.now() - startedAt,
+            openTickets: tickets.size,
+            rateLimitMaxPerMin: Number(process.env.RATE_LIMIT_MAX || 120),
+          },
+          correlationId
+        );
+      }
+
+      // Sliding-window rate limit for API routes
+      const clientIp = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
+      if (url.pathname.startsWith("/api/")) {
+        const rl = checkRateLimit(clientIp);
+        if (!rl.allowed) {
+          recordMetric(routeKey, 429);
+          log("warn", "rate_limited", { correlationId, route: routeKey, retryAfterSec: rl.retryAfterSec });
+          return sendJson(
+            res,
+            429,
+            { error: { code: "RATE_LIMITED", message: "Too many requests; retry later.", correlationId } },
+            correlationId,
+            { "Retry-After": String(rl.retryAfterSec) }
+          );
+        }
       }
 
       if (req.method === "GET" && url.pathname === "/metrics") {
@@ -146,9 +201,11 @@ export function createApp() {
 
 export function resetState() {
   tickets.clear();
+  rateWindows.clear();
   nextTicketId = 1;
   metrics.totalRequests = 0;
   metrics.errorCount = 0;
+  metrics.rateLimitedCount = 0;
   metrics.byRoute = {};
 }
 

@@ -80,3 +80,30 @@ test("GET /metrics tracks requests and errors", async () => {
   assert.equal(m.errorCount, 1);
   assert.ok(m.totalRequests >= 2);
 });
+
+test("GET /readyz returns readiness metadata and strict security headers", async () => {
+  const res = await fetch(`${baseUrl}/readyz`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-frame-options"), "DENY");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  const body = await res.json();
+  assert.equal(body.status, "ready");
+});
+
+test("API routes enforce per-IP rate limiting with 429 and Retry-After", async () => {
+  const prev = process.env.RATE_LIMIT_MAX;
+  process.env.RATE_LIMIT_MAX = "2";
+  try {
+    assert.equal((await fetch(`${baseUrl}/api/v2/tickets`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/v2/tickets`)).status, 200);
+    const limited = await fetch(`${baseUrl}/api/v2/tickets`);
+    assert.equal(limited.status, 429);
+    assert.ok(limited.headers.get("retry-after"));
+    const body = await limited.json();
+    assert.equal(body.error.code, "RATE_LIMITED");
+  } finally {
+    if (prev === undefined) delete process.env.RATE_LIMIT_MAX;
+    else process.env.RATE_LIMIT_MAX = prev;
+  }
+});
