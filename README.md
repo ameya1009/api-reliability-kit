@@ -1,4 +1,4 @@
-# API Lifecycle, Observability & Runbook Demo
+﻿# API Lifecycle, Observability & Runbook Demo
 
 A compact, zero-dependency Node.js service built to demonstrate production **Application Software Engineering** fundamentals:
 
@@ -15,3 +15,6 @@ npm start
 
 ## Incident Triage Runbook
 See [RUNBOOK.md](./RUNBOOK.md) for step-by-step diagnosis of `VALIDATION_ERROR`, `INVALID_JSON`, `PAYLOAD_TOO_LARGE`, and `INTERNAL_ERROR` using correlation IDs.
+
+> **Live Deployment:** [https://oracle-api-reliability-demo.vercel.app](https://oracle-api-reliability-demo.vercel.app)
+
