@@ -152,6 +152,8 @@ export function resetState() {
   metrics.byRoute = {};
 }
 
+export default createApp();
+
 if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}`) {
   const port = Number(process.env.PORT || 3000);
   createApp().listen(port, () => {
