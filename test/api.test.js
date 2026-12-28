@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createApp, resetState } from "../src/server.js";
 
 let server;
@@ -105,5 +108,36 @@ test("API routes enforce per-IP rate limiting with 429 and Retry-After", async (
   } finally {
     if (prev === undefined) delete process.env.RATE_LIMIT_MAX;
     else process.env.RATE_LIMIT_MAX = prev;
+  }
+});
+
+test("tickets persist across restarts when PERSIST_PATH is configured", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oracle-api-persist-"));
+  const persistFile = path.join(tmpDir, "tickets.json");
+  const prev = process.env.PERSIST_PATH;
+  process.env.PERSIST_PATH = persistFile;
+  try {
+    const createRes = await fetch(`${baseUrl}/api/v2/tickets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Persist across restart", severity: "medium" }),
+    });
+    assert.equal(createRes.status, 201);
+    assert.equal(fs.existsSync(persistFile), true);
+
+    resetState();
+    await new Promise((resolve) => server.close(resolve));
+    server = createApp();
+    await new Promise((resolve) => server.listen(0, resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    const listRes = await fetch(`${baseUrl}/api/v2/tickets`);
+    const body = await listRes.json();
+    assert.equal(body.count, 1);
+    assert.equal(body.data[0].title, "Persist across restart");
+  } finally {
+    if (prev === undefined) delete process.env.PERSIST_PATH;
+    else process.env.PERSIST_PATH = prev;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

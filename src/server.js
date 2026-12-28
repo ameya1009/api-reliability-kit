@@ -1,4 +1,6 @@
 import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
 import { createCorrelationId, log } from "./logger.js";
 
 const tickets = new Map();
@@ -7,6 +9,38 @@ const startedAt = Date.now();
 const metrics = { totalRequests: 0, errorCount: 0, rateLimitedCount: 0, byRoute: {} };
 const rateWindows = new Map();
 const RATE_WINDOW_MS = 60_000;
+
+function persistPath() {
+  return process.env.PERSIST_PATH || "";
+}
+
+function loadPersistedState() {
+  const file = persistPath();
+  if (!file || !fs.existsSync(file)) return;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    tickets.clear();
+    for (const item of raw.tickets || []) {
+      tickets.set(item.id, item);
+    }
+    nextTicketId = Number(raw.nextTicketId || tickets.size + 1);
+  } catch (err) {
+    log("warn", "persist_load_failed", { error: String(err.message || err) });
+  }
+}
+
+function savePersistedState() {
+  const file = persistPath();
+  if (!file) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(
+    tmp,
+    JSON.stringify({ nextTicketId, tickets: Array.from(tickets.values()) }, null, 2),
+    "utf8"
+  );
+  fs.renameSync(tmp, file);
+}
 
 function checkRateLimit(clientKey) {
   const limit = Number(process.env.RATE_LIMIT_MAX || 120);
@@ -78,6 +112,7 @@ function validateTicketInput(body) {
 }
 
 export function createApp() {
+  loadPersistedState();
   return http.createServer(async (req, res) => {
     const start = Date.now();
     const correlationId = createCorrelationId(req.headers["x-correlation-id"]);
@@ -165,6 +200,7 @@ export function createApp() {
         const id = `TKT-${String(nextTicketId++).padStart(4, "0")}`;
         const record = { id, ...check.value, status: "open", createdAt: new Date().toISOString() };
         tickets.set(id, record);
+        savePersistedState();
         recordMetric(routeKey, 201);
         log("info", "ticket_created", { correlationId, ticketId: id, severity: record.severity });
         return sendJson(res, 201, record, correlationId);
