@@ -1,7 +1,7 @@
 services:
   - type: web
     name: oracle-api-reliability-demo
-    env: docker
+    runtime: docker
     plan: free
     healthCheckPath: /healthz
     envVars:
